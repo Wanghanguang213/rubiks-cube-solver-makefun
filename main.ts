@@ -391,36 +391,41 @@ class TwoPhase {
   // Find a good solution within a deterministic node budget. Always returns a
   // solution for a legal cube (a conservative fallback pass guarantees one).
   solve(cube, nodeBudget) {
-    this.nodeLeft = nodeBudget ?? 1000000;
+    this.nodeLeft = nodeBudget ?? 4000000;
     this.stopAt = 0;
     const T = this.T;
     const tw = twistCoord(cube), fl = flipCoord(cube), sl = sliceCoord(cube);
     const lb1 = Math.max(T.twistSlicePrune[tw * 495 + sl], T.flipSlicePrune[fl * 495 + sl]);
     let best = null;
     let first = true;
-    for (let d1 = lb1; d1 <= 13; d1++) {
+    for (let d1 = lb1; d1 <= 16; d1++) {
       if (best && d1 >= best.length) break;
       if (this.nodeLeft < 0) break;
       this.phase1(cube, d1, (moves1, after) => {
         if (this.nodeLeft < 0) return true;
         const cap = (best ? best.length - 1 : 24) - d1;
         if (cap < 0) return true;
-        const sol2 = this.phase2(after, cap, first ? 300000 : 60000);
+        const sol2 = this.phase2(after, cap, 180000);
         first = false;
         if (sol2) {
           const total = mergeMoves(moves1.concat(sol2));
-          if (!best || total.length < best.length) best = total;
+          if (!best || total.length < best.length) {
+            best = total;
+            if (best.length <= 18) {
+               // If we found a very good solution, we can afford to spend less on further searches,
+               // but Kociemba usually finds better solutions if we keep going.
+            }
+          }
         }
         return false;
       });
-      if (best && best.length <= d1 + 1) break;
     }
     if (!best) {
-      this.nodeLeft = 3000000;
+      this.nodeLeft = 2000000;
       this.stopAt = 0;
-      for (let d1 = lb1; d1 <= 13 && !best; d1++) {
+      for (let d1 = lb1; d1 <= 16 && !best; d1++) {
         this.phase1(cube, d1, (moves1, after) => {
-          const sol2 = this.phase2(after, 24 - d1, 400000);
+          const sol2 = this.phase2(after, 24 - d1, 300000);
           if (sol2) { best = mergeMoves(moves1.concat(sol2)); return true; }
           return false;
         });
@@ -430,14 +435,33 @@ class TwoPhase {
   }
 }
 
-// Solve forward and on the inverse cube; keep the shorter solution.
+const CUBIE_ROT_X = new Cubie([4, 5, 1, 0, 7, 6, 2, 3], [2, 1, 2, 1, 1, 2, 1, 2], [8, 5, 9, 1, 11, 7, 10, 3, 4, 6, 2, 0], [0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0]);
+const CUBIE_ROT_Z = new Cubie([1, 5, 6, 2, 0, 4, 7, 3], [1, 2, 1, 2, 2, 1, 2, 1], [2, 9, 6, 10, 0, 8, 4, 11, 1, 5, 7, 3], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+
+// Solve forward and on the inverse cube in three orientations; keep the shortest solution.
 function solveBest(solver, cube) {
-  const fwd = solver.solve(cube, 1000000);
-  let best = fwd;
-  const invSol = solver.solve(cubieInverse(cube), 1000000);
-  if (invSol) {
-    const viaInv = mergeMoves(invSol.slice().reverse().map(invMove));
-    if (!best || viaInv.length < best.length) best = viaInv;
+  let best = null;
+  const AXES = [
+    { map: [0, 1, 2, 3, 4, 5], rot: null },
+    { map: [2, 1, 3, 5, 4, 0], rot: CUBIE_ROT_X },
+    { map: [4, 0, 2, 1, 3, 5], rot: CUBIE_ROT_Z },
+  ];
+  for (const axis of AXES) {
+    let work = cube;
+    if (axis.rot) {
+      const Ri = cubieInverse(axis.rot);
+      work = Ri.clone().multiply(cube).multiply(axis.rot);
+    }
+    for (let i = 0; i < 2; i++) {
+      const budget = best ? (best.length <= 16 ? 400000 : 1500000) : 2200000;
+      const sol = solver.solve(i === 0 ? work : cubieInverse(work), budget);
+      if (sol) {
+        const htm = i === 0 ? sol : mergeMoves(sol.slice().reverse().map(invMove));
+        const mapped = htm.map(m => axis.map[(m / 3) | 0] * 3 + (m % 3));
+        if (!best || mapped.length < best.length) best = mapped;
+      }
+    }
+    if (best && best.length <= 16) break;
   }
   return best;
 }
